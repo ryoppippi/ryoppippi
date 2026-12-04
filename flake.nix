@@ -1,22 +1,32 @@
 {
+  nixConfig = {
+    extra-substituters = [ "https://ryoppippi.cachix.org" ];
+    extra-trusted-public-keys = [
+      "ryoppippi.cachix.org-1:b2LbtWNvJeL/qb1B6TYOMK+apaCps4SCbzlPRfSQIms="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
-    git-hooks.url = "github:cachix/git-hooks.nix";
+    # NOTE(2026-12-04): Keep repo-hooks on its own nixpkgs. Its hk then matches the build on ryoppippi.cachix.org instead of compiling locally.
+    repo-hooks.url = "github:x-ryoppippi/repo-hooks.nix";
     treefmt-nix.url = "github:numtide/treefmt-nix";
   };
 
   outputs =
     inputs@{
       flake-parts,
-      git-hooks,
+      repo-hooks,
       treefmt-nix,
       ...
     }:
     let
-      config = builtins.fromJSON (builtins.readFile ./config.json);
+      profile = builtins.fromJSON (builtins.readFile ./config.json);
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
+      imports = [ repo-hooks.flakeModules.default ];
+
       systems = [
         "x86_64-linux"
         "aarch64-linux"
@@ -24,7 +34,7 @@
       ];
 
       perSystem =
-        { pkgs, system, ... }:
+        { config, pkgs, ... }:
         let
           treefmtEval = treefmt-nix.lib.evalModule pkgs {
             projectRootFile = "flake.nix";
@@ -39,35 +49,38 @@
               includes = [ "*" ];
             };
           };
-
-          pre-commit-check = git-hooks.lib.${system}.run {
-            src = ./.;
-            hooks = {
-              treefmt = {
-                enable = true;
-                package = treefmtEval.config.build.wrapper;
-              };
-            };
-          };
+          treefmt = pkgs.lib.getExe treefmtEval.config.build.wrapper;
 
           opener =
             if pkgs.stdenv.isDarwin then "/usr/bin/open" else "${pkgs.lib.getExe' pkgs.xdg-utils "xdg-open"}";
         in
         {
-          packages.default = pkgs.writeShellScriptBin config.name ''
-            ${opener} "${config.url}"
+          packages.default = pkgs.writeShellScriptBin profile.name ''
+            ${opener} "${profile.url}"
           '';
 
           formatter = treefmtEval.config.build.wrapper;
+
+          repo-hooks = {
+            check.enable = false;
+            settings.hooks.pre-commit = {
+              fix = true;
+              stash = "git";
+              steps.treefmt = {
+                glob = "**/*";
+                check = "${treefmt} --fail-on-change --no-cache {{files}}";
+                fix = "${treefmt} {{files}}";
+              };
+            };
+          };
 
           devShells.default = pkgs.mkShellNoCC {
             packages = [
               pkgs.nodejs_24
               pkgs.pnpm
+              config.repo-hooks.runner
             ];
-            shellHook = ''
-              ${pre-commit-check.shellHook}
-            '';
+            inherit (config.repo-hooks) shellHook;
           };
         };
     };
