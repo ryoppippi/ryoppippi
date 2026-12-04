@@ -22,6 +22,8 @@ jobs:
         with:
           cache: auto
           github-token: ${{ github.token }}
+          extra-conf: |
+            accept-flake-config = true
 
       - name: Check formatting
         run: nix fmt -- --fail-on-change
@@ -37,6 +39,8 @@ jobs:
         with:
           cache: auto
           github-token: ${{ github.token }}
+          extra-conf: |
+            accept-flake-config = true
 
       - name: Check flake
         run: nix flake check --all-systems
